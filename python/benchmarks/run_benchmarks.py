@@ -176,7 +176,11 @@ def run_benchmark_suite(
     repo_root: Path | None = None,
 ) -> BenchmarkSuiteSummary:
     """Runs multi-seed evaluations across tiers, policies, and ablations with Rust bridge."""
-    active_seeds = seeds if seeds is not None else [101, 202, 303]
+    active_seeds = (
+        seeds
+        if seeds is not None
+        else [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010, 1111, 1212]
+    )
     active_tiers = tiers if tiers is not None else list(BenchmarkTier)
     active_policies = policies if policies is not None else list(PolicyVariant)
     active_ablations = ablations if ablations is not None else standard_ablations()
