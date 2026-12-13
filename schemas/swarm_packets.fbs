@@ -1,0 +1,62 @@
+namespace swarm.wire.v1;
+
+enum EventPolarity : byte {
+  Off = 0,
+  On = 1,
+}
+
+struct Vec3F64 {
+  x: double;
+  y: double;
+  z: double;
+}
+
+struct ImuSample {
+  timestamp_ns: ulong;
+  accel_frd_mps2: Vec3F64;
+  gyro_frd_rad_s: Vec3F64;
+}
+
+struct CameraEvent {
+  x: ushort;
+  y: ushort;
+  timestamp_ns: ulong;
+  polarity: EventPolarity;
+}
+
+table EventBatch {
+  sensor_id: uint;
+  capture_time_ns: ulong;
+  dropped_count: ulong;
+  events: [CameraEvent];
+}
+
+struct RfBearingDetection {
+  timestamp_ns: ulong;
+  azimuth_rad: double;
+  elevation_rad: double;
+  snr_db: float;
+}
+
+table SensorPacket {
+  agent_id: uint;
+  delivery_time_ns: ulong;
+  imu: ImuSample;
+  event_batch: EventBatch;
+  rf_bearing: RfBearingDetection;
+}
+
+table CommsPacket {
+  sender_id: uint;
+  tx_time_ns: ulong;
+  delivery_time_ns: ulong;
+  seq_no: ulong;
+  payload_bytes: [ubyte];
+}
+
+struct ActuatorCommand {
+  agent_id: uint;
+  command_time_ns: ulong;
+  collective_thrust_norm: double;
+  body_rate_cmd_frd_rad_s: Vec3F64;
+}

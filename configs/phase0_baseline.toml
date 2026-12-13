@@ -1,0 +1,21 @@
+schema_version = 1
+scenario_name = "phase0_deterministic_smoke"
+master_seed = 0x5EED2026
+duration_ns = 60000000000
+agent_count = 8
+
+[buffers]
+imu_buffer_capacity = 256
+event_buffer_capacity = 4096
+comms_buffer_capacity = 512
+
+[rates]
+physics_hz = 1000
+estimation_hz = 100
+perception_hz = 20
+comms_hz = 50
+
+[world_bounds]
+half_extent_north_m = 500.0
+half_extent_east_m = 500.0
+max_altitude_down_m = -250.0

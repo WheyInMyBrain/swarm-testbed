@@ -1,0 +1,59 @@
+# Rust build artifacts
+target/
+**/*.rs.bk
+*.pdb
+
+# Note: Keep Cargo.lock tracked for binaries/workspaces; ignore only if publishing a library crate
+# Cargo.lock
+
+# Python byte-code, caches, and build/test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.eggs/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Virtual environments & local env files
+.venv/
+venv/
+ENV/
+.env
+.env.*
+!.env.example
+
+# RL training logs, checkpoints, replays, and large telemetry dumps
+runs/
+checkpoints/
+logs/
+wandb/
+tensorboard/
+*.pt
+*.pth
+*.safetensors
+*.onnx
+*.parquet
+*.bin
+
+# Generated FlatBuffers / ROS2 build outputs (keep schemas/*.fbs tracked)
+*_generated.h
+*_generated.rs
+*_generated.py
+build/
+install/
+log/
+
+# IDEs, editors, and OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

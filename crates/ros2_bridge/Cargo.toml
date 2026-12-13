@@ -1,0 +1,17 @@
+[package]
+name = "ros2_bridge"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+core_sim = { path = "../core_sim" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[features]
+default = []
+ros2 = []
