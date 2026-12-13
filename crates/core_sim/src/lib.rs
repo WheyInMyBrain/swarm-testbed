@@ -5,6 +5,7 @@ pub mod config;
 pub mod coords;
 pub mod decentralized_tracker;
 pub mod delay_buffer;
+pub mod emergent_engagement;
 pub mod event_camera;
 pub mod event_triggered_ctrl;
 pub mod packets;

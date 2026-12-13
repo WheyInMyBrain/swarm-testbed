@@ -7,6 +7,7 @@ use core_sim::decentralized_tracker::{
     GatingParams, ImmTrackState, LockCriteria, TargetMeasurement, evaluate_covariance_lock,
 };
 use core_sim::delay_buffer::TimestampedDelayBuffer;
+use core_sim::emergent_engagement::{EmergentEngagementConfig, EmergentEngagementEngine};
 use core_sim::event_triggered_ctrl::{EventTriggerParams, EventTriggeredControllerState};
 use core_sim::packets::CommsPacket;
 use core_sim::rigid_body::{
@@ -15,6 +16,7 @@ use core_sim::rigid_body::{
 };
 use core_sim::rng::{AgentId, DeterministicRng};
 use core_sim::scheduler::{DomainChannel, EventScheduler, SimEventKind};
+use core_sim::sensors::PassiveBearingSensorParams;
 use core_sim::state_hash::WorldState;
 use core_sim::time::SimTimeNs;
 use core_sim::world_entities::{
@@ -24,6 +26,157 @@ use core_sim::world_entities::{
 use core_sim::zero_trust_comms::{
     CommsBusState, CommsLinkParams, OutboundMessage, TrafficPriority, dispatch_zero_trust_comms,
 };
+
+#[test]
+fn emergent_spotter_shooter_decoy_split_projectile_emcon_and_ttlr() {
+    let aero = AeroAndMotorParams {
+        mass_kg: 2.0,
+        inertia: InertiaTensorFrd {
+            i_xx_kg_m2: 0.025,
+            i_yy_kg_m2: 0.025,
+            i_zz_kg_m2: 0.045,
+        },
+        max_thrust_n: 40.0,
+        motor_tau_s: 0.02,
+        max_thrust_slew_per_s: 25.0,
+        rate_tau_s: 0.02,
+        linear_drag_coeff: 0.1,
+        quad_drag_coeff: 0.02,
+        lift_coeff: 0.01,
+        angular_damping_nms_rad: 0.005,
+    };
+    let cfg = EmergentEngagementConfig {
+        dt_ns: 20_000_000,
+        spotter_id: AgentId(0),
+        shooter_id: AgentId(1),
+        target_id: AgentId(2),
+        emcon_enabled: false,
+        ci_fusion_enabled: true,
+        decoy_split_enabled: true,
+        intercept_radius_m: 12.0,
+        max_engagement_range_m: 150.0,
+        max_interceptors_per_shooter: 2,
+        max_decoys_per_target: 3,
+        aero,
+        interceptor: core_sim::world_entities::InterceptorParams {
+            mass_kg: 0.4,
+            launch_delay_s: 0.0,
+            burn_duration_s: 1.5,
+            burn_thrust_n: 30.0,
+            max_lateral_accel_mps2: 45.0,
+            drag_coeff_kg_per_m: 0.002,
+            max_lifetime_s: 4.0,
+        },
+        decoy: core_sim::world_entities::DecoyParams {
+            mass_kg: 0.25,
+            high_drag_coeff_kg_per_m: 1.8,
+            divergent_accel_ned_mps2: WorldVec3 {
+                north_m: -4.0,
+                east_m: 6.0,
+                down_m: -2.0,
+            },
+            max_lifetime_s: 3.0,
+        },
+        seeker: core_sim::sensors::SeekerParams {
+            half_fov_rad: 1.2,
+            max_range_m: 160.0,
+            bearing_noise_std_rad: 0.005,
+            min_signature_intensity: 0.001,
+        },
+        rf_sensor: PassiveBearingSensorParams {
+            max_detection_range_m: 200.0,
+            reference_snr_db_at_100m: 35.0,
+            min_snr_db: 5.0,
+            bearing_noise_std_rad: 0.01,
+        },
+        gating: GatingParams {
+            max_innovation_sigma: 8.0,
+            max_target_speed_mps: 80.0,
+            decoy_decel_threshold_mps2: 20.0,
+            decoy_bright_intensity_threshold: 50.0,
+            process_pos_noise_m2_per_s: 0.2,
+            cv_vel_noise_per_s: 0.2,
+            evasive_vel_noise_per_s: 2.0,
+        },
+        lock_criteria: LockCriteria {
+            max_covariance_trace: 200.0,
+            min_persistence_updates: 1,
+            max_staleness_ns: 200_000_000,
+        },
+        apn: ApnGuidanceParams {
+            nav_constant: 3.5,
+            target_accel_gain: 0.75,
+            max_accel_mps2: 20.0,
+            min_closing_speed_mps: 1.0,
+        },
+        comms_link: CommsLinkParams {
+            max_bytes_per_interval: 1024,
+            min_latency_ns: 10_000_000,
+            jitter_span_ns: 2_000_000,
+            p_good_to_bad: 0.05,
+            p_bad_to_good: 0.5,
+            drop_prob_good: 0.0,
+            drop_prob_bad: 0.1,
+            tx_power_per_packet_w: 2.0,
+        },
+        interceptor_init_speed_boost_mps: 18.0,
+        decoy_deploy_speed_drop_mps: 6.0,
+        decoy_radiant_intensity: 120.0,
+        target_radiant_intensity: 20.0,
+    };
+
+    let occluder = ObstacleWorld3D::new(vec![AabbObstacle {
+        id: ObstacleId(77),
+        kind: ObstacleKind::TerrainBlock,
+        min_ned_m: WorldVec3 {
+            north_m: 35.0,
+            east_m: -4.0,
+            down_m: -30.0,
+        },
+        max_ned_m: WorldVec3 {
+            north_m: 40.0,
+            east_m: 4.0,
+            down_m: -10.0,
+        },
+    }])
+    .unwrap_or_else(|e| panic!("occluder: {e}"));
+
+    let mut engine_a = EmergentEngagementEngine::new(0x9001, cfg, occluder)
+        .unwrap_or_else(|e| panic!("engine_a: {e}"));
+    let mut engine_b = EmergentEngagementEngine::new(
+        0x9001,
+        cfg,
+        ObstacleWorld3D::new(vec![AabbObstacle {
+            id: ObstacleId(77),
+            kind: ObstacleKind::TerrainBlock,
+            min_ned_m: WorldVec3 {
+                north_m: 35.0,
+                east_m: -4.0,
+                down_m: -30.0,
+            },
+            max_ned_m: WorldVec3 {
+                north_m: 40.0,
+                east_m: 4.0,
+                down_m: -10.0,
+            },
+        }])
+        .unwrap_or_else(|e| panic!("occluder_b: {e}")),
+    )
+    .unwrap_or_else(|e| panic!("engine_b: {e}"));
+
+    let sum_a = engine_a
+        .run_for_ticks(45)
+        .unwrap_or_else(|e| panic!("run_a: {e}"));
+    let sum_b = engine_b
+        .run_for_ticks(45)
+        .unwrap_or_else(|e| panic!("run_b: {e}"));
+
+    assert_eq!(sum_a.final_state_hash, sum_b.final_state_hash);
+    assert!(sum_a.handoff_count > 0);
+    assert!(sum_a.decoys_deployed > 0);
+    assert!(sum_a.interceptors_fired > 0);
+    assert!(sum_a.rf_triangulation_fixes > 0);
+}
 
 #[test]
 fn multi_agent_closed_loop_spotters_shooters_and_6dof_target() {

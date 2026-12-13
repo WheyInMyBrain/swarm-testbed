@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import numpy as np
+
 import jax.numpy as jnp
+import numpy as np
 
 from python.diff_sim.surrogate_6dof import (
     SurrogateParams,
+    default_float_dtype,
     rollout_tracking_loss,
 )
 
@@ -32,16 +34,17 @@ def evaluate_surrogate_fidelity(
     max_vel_tol_mps: float = 0.75,
 ) -> FidelityReport:
     """Compares surrogate rollout against a reference trajectory over 0.5-1.0s."""
+    dtype = default_float_dtype()
     horizon_s = actions_seq_np.shape[0] * dt_s
-    empty_obs = jnp.zeros((0, 3), dtype=jnp.float64)
-    empty_rad = jnp.zeros((0,), dtype=jnp.float64)
+    empty_obs = jnp.zeros((0, 3), dtype=dtype)
+    empty_rad = jnp.zeros((0,), dtype=dtype)
 
     loss, traj = rollout_tracking_loss(
-        jnp.asarray(initial_state_np, dtype=jnp.float64),
-        jnp.asarray(actions_seq_np, dtype=jnp.float64),
-        jnp.asarray(target_pos_seq_np, dtype=jnp.float64),
-        jnp.asarray(target_vel_seq_np, dtype=jnp.float64),
-        jnp.asarray(wind_ned_np, dtype=jnp.float64),
+        jnp.asarray(initial_state_np, dtype=dtype),
+        jnp.asarray(actions_seq_np, dtype=dtype),
+        jnp.asarray(target_pos_seq_np, dtype=dtype),
+        jnp.asarray(target_vel_seq_np, dtype=dtype),
+        jnp.asarray(wind_ned_np, dtype=dtype),
         empty_obs,
         empty_rad,
         dt_s,

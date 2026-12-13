@@ -1,18 +1,24 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Tuple
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 GRAVITY_MPS2: float = 9.80665
+
+
+def default_float_dtype() -> np.dtype[np.float32] | np.dtype[np.float64]:
+    if jax.config.jax_enable_x64:
+        return np.dtype(np.float64)
+    return np.dtype(np.float32)
 
 
 @dataclass(frozen=True)
 class SurrogateParams:
     mass_kg: float = 2.0
-    inertia_diag_frd: Tuple[float, float, float] = (0.025, 0.025, 0.045)
+    inertia_diag_frd: tuple[float, float, float] = (0.025, 0.025, 0.045)
     max_thrust_n: float = 40.0
     hover_thrust_norm: float = 0.4903325
     motor_tau_s: float = 0.025
@@ -32,11 +38,13 @@ def normalize_canonical_quat(q: jnp.ndarray) -> jnp.ndarray:
     norm = jnp.linalg.norm(q) + 1e-12
     q_unit = q / norm
     sign = jnp.where(q_unit[0] < 0.0, -1.0, 1.0)
-    return q_unit * sign
+    canonical: jnp.ndarray = q_unit * sign
+    return canonical
 
 
 def quat_to_rot_ned_to_frd(q: jnp.ndarray) -> jnp.ndarray:
     """Converts unit quaternion [w, x, y, z] to 3x3 rotation matrix mapping NED -> FRD."""
+    dtype = default_float_dtype()
     w, x, y, z = q[0], q[1], q[2], q[3]
     r00 = 1.0 - 2.0 * (y * y + z * z)
     r01 = 2.0 * (x * y + w * z)
@@ -56,19 +64,20 @@ def quat_to_rot_ned_to_frd(q: jnp.ndarray) -> jnp.ndarray:
             [r10, r11, r12],
             [r20, r21, r22],
         ],
-        dtype=jnp.float64,
+        dtype=dtype,
     )
 
 
 def quat_deriv(q: jnp.ndarray, omega_frd: jnp.ndarray) -> jnp.ndarray:
     """dq/dt = 0.5 * q * [0, omega_frd]."""
+    dtype = default_float_dtype()
     w, x, y, z = q[0], q[1], q[2], q[3]
     p, r_rate, r_yaw = omega_frd[0], omega_frd[1], omega_frd[2]
     dw = -0.5 * (x * p + y * r_rate + z * r_yaw)
     dx = 0.5 * (w * p + y * r_yaw - z * r_rate)
     dy = 0.5 * (w * r_rate - x * r_yaw + z * p)
     dz = 0.5 * (w * r_yaw + x * r_rate - y * p)
-    return jnp.array([dw, dx, dy, dz], dtype=jnp.float64)
+    return jnp.array([dw, dx, dy, dz], dtype=dtype)
 
 
 def surrogate_dynamics_deriv(
@@ -77,11 +86,11 @@ def surrogate_dynamics_deriv(
     wind_ned: jnp.ndarray,
     params: SurrogateParams,
 ) -> jnp.ndarray:
-    """Computes continuous state derivative for state = [pos(3), vel(3), q(4), omega(3), thrust(1)].
+    """Computes state derivative for state = [pos(3), vel(3), q(4), omega(3), thrust(1)].
 
     action_cont = [target_thrust_norm, roll_rate_cmd, pitch_rate_cmd, yaw_rate_cmd].
     """
-    pos = state[0:3]
+    dtype = default_float_dtype()
     vel = state[3:6]
     q = normalize_canonical_quat(state[6:10])
     omega = state[10:13]
@@ -97,7 +106,7 @@ def surrogate_dynamics_deriv(
     speed = jnp.linalg.norm(v_rel_ned) + 1e-9
     drag_ned = -(params.linear_drag_coeff + params.quad_drag_coeff * speed) * v_rel_ned
 
-    body_up_frd = jnp.array([0.0, 0.0, -1.0], dtype=jnp.float64)
+    body_up_frd = jnp.array([0.0, 0.0, -1.0], dtype=dtype)
     body_up_ned = r_frd_to_ned @ body_up_frd
     rel_frd = r_ned_to_frd @ v_rel_ned
     horiz_speed = jnp.sqrt(rel_frd[0] ** 2 + rel_frd[1] ** 2) + 1e-6
@@ -105,14 +114,14 @@ def surrogate_dynamics_deriv(
     lift_mag = params.lift_coeff * (speed**2) * (1.0 + 0.5 * aoa)
     lift_ned = lift_mag * body_up_ned
 
-    thrust_frd = jnp.array([0.0, 0.0, -thrust * params.max_thrust_n], dtype=jnp.float64)
+    thrust_frd = jnp.array([0.0, 0.0, -thrust * params.max_thrust_n], dtype=dtype)
     thrust_ned = r_frd_to_ned @ thrust_frd
 
-    gravity_ned = jnp.array([0.0, 0.0, params.mass_kg * GRAVITY_MPS2], dtype=jnp.float64)
+    gravity_ned = jnp.array([0.0, 0.0, params.mass_kg * GRAVITY_MPS2], dtype=dtype)
     total_force_ned = thrust_ned + drag_ned + lift_ned + gravity_ned
     d_vel = total_force_ned / params.mass_kg
 
-    inertia = jnp.array(params.inertia_diag_frd, dtype=jnp.float64)
+    inertia = jnp.array(params.inertia_diag_frd, dtype=dtype)
     i_omega = inertia * omega
     gyro_cross = jnp.cross(omega, i_omega)
     rate_torque = inertia * ((cmd_omega - omega) / params.rate_tau_s)
@@ -122,7 +131,7 @@ def surrogate_dynamics_deriv(
     d_thrust = (target_thrust - thrust) / params.motor_tau_s
     d_q = quat_deriv(q, omega)
 
-    return jnp.concatenate([vel, d_vel, d_q, d_omega, jnp.array([d_thrust])], axis=0)
+    return jnp.concatenate([vel, d_vel, d_q, d_omega, jnp.array([d_thrust], dtype=dtype)], axis=0)
 
 
 def step_surrogate_rk4(
@@ -153,11 +162,45 @@ def fov_visibility_score(
     """Smooth differentiability-friendly FoV score in (0, 1] where 1 means centered in FoV."""
     r_ned_to_frd = quat_to_rot_ned_to_frd(normalize_canonical_quat(agent_q))
     rel_frd = r_ned_to_frd @ (target_pos_ned - agent_pos_ned)
-    dist = jnp.linalg.norm(rel_frd) + 1e-6
-    cos_angle = jnp.clip(rel_frd[0] / dist, -1.0, 1.0)
-    angle = jnp.arccos(cos_angle)
+    radial_err = jnp.sqrt(rel_frd[1] ** 2 + rel_frd[2] ** 2) + 1e-6
+    angle = jnp.arctan2(radial_err, rel_frd[0])
     margin = params.half_fov_rad - angle
     return jax.nn.sigmoid(params.fov_sharpness * margin)
+
+
+def compute_step_cost(
+    next_state: jnp.ndarray,
+    act: jnp.ndarray,
+    tgt_pos: jnp.ndarray,
+    tgt_vel: jnp.ndarray,
+    obstacle_centers_ned: jnp.ndarray,
+    obstacle_radii_m: jnp.ndarray,
+    params: SurrogateParams,
+) -> jnp.ndarray:
+    """Single-step differentiable tracking + active-FoV + obstacle + energy cost."""
+    dtype = default_float_dtype()
+    pos_err = next_state[0:3] - tgt_pos
+    vel_err = next_state[3:6] - tgt_vel
+
+    vis = fov_visibility_score(next_state[0:3], next_state[6:10], tgt_pos, params)
+    fov_loss = (1.0 - vis) ** 2
+
+    if obstacle_centers_ned.shape[0] > 0:
+        diffs = next_state[0:3][None, :] - obstacle_centers_ned
+        dists = jnp.linalg.norm(diffs, axis=-1) + 1e-6
+        clearances = dists - (obstacle_radii_m + params.obstacle_margin_m)
+        barrier = jnp.sum(jax.nn.softplus(-clearances * 3.0) ** 2)
+    else:
+        barrier = jnp.array(0.0, dtype=dtype)
+
+    effort = jnp.sum((act[1:4] * 0.2) ** 2) + (act[0] - params.hover_thrust_norm) ** 2
+    return (
+        jnp.sum(pos_err**2)
+        + 0.25 * jnp.sum(vel_err**2)
+        + 10.0 * fov_loss
+        + params.obstacle_barrier_weight * barrier
+        + 0.05 * effort
+    )
 
 
 def rollout_tracking_loss(
@@ -170,49 +213,29 @@ def rollout_tracking_loss(
     obstacle_radii_m: jnp.ndarray,
     dt_s: float,
     params: SurrogateParams,
-) -> Tuple[jnp.ndarray, jnp.ndarray]:
-    """Differentiable rollout over horizon T returning (total_loss, states_trajectory)."""
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Differentiable rollout over horizon T returning (mean_loss, states_trajectory)."""
+    dtype = default_float_dtype()
 
     def scan_fn(
-        carry: Tuple[jnp.ndarray, jnp.ndarray],
-        step_inputs: Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray],
-    ) -> Tuple[Tuple[jnp.ndarray, jnp.ndarray], jnp.ndarray]:
+        carry: tuple[jnp.ndarray, jnp.ndarray],
+        step_inputs: tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray],
+    ) -> tuple[tuple[jnp.ndarray, jnp.ndarray], jnp.ndarray]:
         state, acc_loss = carry
         act, tgt_pos, tgt_vel = step_inputs
-
         next_state = step_surrogate_rk4(state, act, wind_ned, dt_s, params)
-        pos_err = next_state[0:3] - tgt_pos
-        vel_err = next_state[3:6] - tgt_vel
-
-        vis = fov_visibility_score(next_state[0:3], next_state[6:10], tgt_pos, params)
-        fov_loss = (1.0 - vis) ** 2
-
-        # Smooth soft-sphere barrier penalty for obstacle proximity.
-        if obstacle_centers_ned.shape[0] > 0:
-            diffs = next_state[0:3][None, :] - obstacle_centers_ned
-            dists = jnp.linalg.norm(diffs, axis=-1) + 1e-6
-            clearances = dists - (obstacle_radii_m + params.obstacle_margin_m)
-            barrier = jnp.sum(jax.nn.softplus(-clearances * 3.0) ** 2)
-        else:
-            barrier = jnp.array(0.0, dtype=jnp.float64)
-
-        effort = jnp.sum((act[1:4] * 0.2) ** 2) + (act[0] - params.hover_thrust_norm) ** 2
-        step_loss = (
-            jnp.sum(pos_err**2)
-            + 0.25 * jnp.sum(vel_err**2)
-            + 10.0 * fov_loss
-            + params.obstacle_barrier_weight * barrier
-            + 0.05 * effort
+        step_loss = compute_step_cost(
+            next_state, act, tgt_pos, tgt_vel, obstacle_centers_ned, obstacle_radii_m, params
         )
-
         return (next_state, acc_loss + step_loss), next_state
 
     (_, total_loss), traj = jax.lax.scan(
         scan_fn,
-        (initial_state, jnp.array(0.0, dtype=jnp.float64)),
+        (initial_state, jnp.array(0.0, dtype=dtype)),
         (actions_seq, target_pos_seq, target_vel_seq),
     )
-    return total_loss / jnp.maximum(jnp.array(actions_seq.shape[0], dtype=jnp.float64), 1.0), traj
+    horizon_f = jnp.maximum(jnp.array(actions_seq.shape[0], dtype=dtype), 1.0)
+    return total_loss / horizon_f, traj
 
 
 rollout_loss_and_grad = jax.value_and_grad(rollout_tracking_loss, argnums=1, has_aux=True)

@@ -766,6 +766,8 @@ name = "py_bridge"
 version = "0.1.0"
 dependencies = [
  "core_sim",
+ "serde",
+ "thiserror",
 ]
 
 [[package]]

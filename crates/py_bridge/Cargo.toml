@@ -9,3 +9,9 @@ workspace = true
 
 [dependencies]
 core_sim = { path = "../core_sim" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[features]
+default = []
+python-ext = []
